@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>SCANTEXT — 画像から文字を抽出</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<style>
+  :root{
+    --bg: #0e0e12;
+    --bg-grid: rgba(255,255,255,0.035);
+    --surface: #16161c;
+    --surface-2: #1e1e26;
+    --line: rgba(255,255,255,0.09);
+    --ink: #f2f1ee;
+    --ink-soft: #8d8a99;
+    --ink-faint: #5a5765;
+    --accent: #6f8dff;
+    --accent-soft: rgba(111,141,255,0.14);
+    --ok: #35e0ac;
+    --ok-soft: rgba(53,224,172,0.14);
+    --err: #ff5d6c;
+    --err-soft: rgba(255,93,108,0.14);
+    --radius: 14px;
+    --radius-sm: 9px;
+  }
+  *{box-sizing:border-box;}
+  html,body{
+    margin:0; padding:0; height:100%;
+    background:
+      linear-gradient(var(--bg-grid) 1px, transparent 1px) 0 0/100% 42px,
+      linear-gradient(90deg, var(--bg-grid) 1px, transparent 1px) 0 0/42px 100%,
+      radial-gradient(ellipse 60% 40% at 50% 0%, rgba(111,141,255,0.10), transparent 60%),
+      var(--bg);
+    font-family: "Inter", sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1,h2, .brand{ font-family: "Space Grotesk", sans-serif; }
+  .mono{ font-family: "JetBrains Mono", monospace; }
+
+  #app{ min-height:100vh; display:flex; flex-direction:column; }
+
+  header.topbar{
+    position: sticky; top:0; z-index:20;
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
+    padding: 16px clamp(16px, 4vw, 40px);
+    background: rgba(14,14,18,0.78);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .brand{
+    display:flex; align-items:center; gap:10px;
+    font-weight:600; font-size: 1.05rem; letter-spacing: 0.01em;
+  }
+  .brand .mark{
+    width:20px; height:20px;
+    border: 1.5px solid var(--accent);
+    border-radius: 4px;
+    position:relative;
+    flex-shrink:0;
+  }
+  .brand .mark::after{
+    content:'';
+    position:absolute; left:2px; right:2px; top:50%;
+    height:1.5px; background: var(--accent);
+    transform: translateY(-50%);
+    box-shadow: 0 -5px 0 rgba(111,141,255,0.5), 0 5px 0 rgba(111,141,255,0.5);
+  }
+  .brand small{
+    font-family:"JetBrains Mono", monospace;
+    font-size: 0.62rem;
+    color: var(--ink-faint);
+    letter-spacing: 0.08em;
+    font-weight:400;
+    display:block;
+    margin-top:1px;
+  }
+  .topbar-actions{ display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+
+  .btn{
+    appearance:none; border:none; cursor:pointer;
+    font-family:"Inter", sans-serif;
+    font-weight:600; font-size: 0.85rem;
+    padding: 10px 18px;
+    border-radius: var(--radius-sm);
+    display:inline-flex; align-items:center; gap:7px;
+    transition: all .15s ease;
+    white-space:nowrap;
+    letter-spacing: 0.01em;
+  }
+  .btn:active{ transform: scale(0.97); }
+  .btn:disabled{ opacity:0.35; cursor:not-allowed; }
+
+  .btn-primary{
+    background: var(--accent);
+    color: #0e0e12;
+  }
+  .btn-primary:hover:not(:disabled){ background:#84a0ff; }
+
+  .btn-ghost{
+    background: var(--surface-2);
+    color: var(--ink);
+    border: 1px solid var(--line);
+  }
+  .btn-ghost:hover{ border-color: rgba(255,255,255,0.22); }
+
+  .btn-small{ padding: 7px 13px; font-size: 0.78rem; }
+
+  /* ---------- HOME ---------- */
+  .home{
+    flex:1; display:flex; align-items:center; justify-content:center;
+    padding: 20px clamp(16px, 5vw, 40px);
+    min-height: calc(100vh - 69px);
+  }
+  .home-inner{ width:100%; max-width: 600px; }
+  .eyebrow{
+    display:flex; align-items:center; gap:8px;
+    font-family:"JetBrains Mono", monospace;
+    color: var(--accent);
+    font-size:0.72rem; font-weight:500;
+    letter-spacing: 0.12em;
+    margin-bottom: 20px;
+    text-transform: uppercase;
+  }
+  .eyebrow::before{
+    content:''; width:6px; height:6px; background: var(--accent); border-radius:50%;
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .home h1{
+    font-size: clamp(1.6rem, 4vw, 2.3rem);
+    font-weight:600;
+    margin: 0 0 12px;
+    line-height:1.35;
+    letter-spacing: -0.01em;
+  }
+  .home h1 em{
+    font-style:normal;
+    color: var(--accent);
+  }
+  .home p.lead{
+    color: var(--ink-soft);
+    font-size: 0.92rem;
+    line-height:1.75;
+    margin: 0 0 30px;
+    max-width: 46ch;
+  }
+
+  .dropzone{
+    position:relative;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    padding: clamp(30px, 6vw, 50px) 24px;
+    cursor:pointer;
+    overflow:hidden;
+    transition: border-color .2s ease, background .2s ease;
+  }
+  .dropzone::before{
+    content:'';
+    position:absolute; left:0; right:0; top:-40%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--accent), transparent);
+    animation: scan 3.2s ease-in-out infinite;
+    opacity:0.7;
+  }
+  @keyframes scan{
+    0%{ top:-5%; }
+    50%{ top:100%; }
+    100%{ top:-5%; }
+  }
+  .dropzone:hover, .dropzone.dragover{
+    border-color: var(--accent);
+    background: var(--surface-2);
+  }
+  .dz-icon{
+    width:44px; height:44px; margin: 0 auto 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    display:flex; align-items:center; justify-content:center;
+    background: var(--surface-2);
+  }
+  .dz-icon svg{ width:20px; height:20px; }
+  .dz-title{ font-weight:600; font-size: 0.98rem; margin-bottom: 6px; }
+  .dz-sub{ color: var(--ink-soft); font-size: 0.82rem; }
+  .dz-sub b{ color: var(--ink); font-weight:600; }
+  input[type=file]{ display:none; }
+
+  .formats{
+    margin-top:18px; display:flex; gap:8px; flex-wrap:wrap;
+  }
+  .badge{
+    font-family:"JetBrains Mono", monospace;
+    font-size: 0.68rem; font-weight:500;
+    padding: 4px 10px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    color: var(--ink-soft);
+    border: 1px solid var(--line);
+    letter-spacing: 0.03em;
+  }
+
+  /* ---------- RESULTS ---------- */
+  .results-wrap{ flex:1; padding: 24px clamp(16px, 4vw, 40px) 60px; }
+  .results-summary{
+    display:flex; align-items:center; justify-content:space-between;
+    flex-wrap:wrap; gap:10px; margin-bottom: 20px;
+  }
+  .results-summary h2{
+    font-size: 1rem; font-weight:600; margin:0;
+    display:flex; align-items:center; gap:10px;
+  }
+  .count-pill{
+    font-family:"JetBrains Mono", monospace;
+    background: var(--surface-2);
+    color: var(--accent);
+    font-weight:500;
+    padding: 3px 10px;
+    border-radius: 4px;
+    font-size: 0.75rem;
+    border: 1px solid var(--line);
+  }
+
+  .grid{
+    display:grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: 14px;
+  }
+
+  .card{
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow:hidden;
+    display:flex; flex-direction:column;
+    animation: pop-in .3s ease;
+  }
+  @keyframes pop-in{
+    from{ opacity:0; transform: translateY(6px); }
+    to{ opacity:1; transform: translateY(0); }
+  }
+  .card-img{
+    width:100%; height: 140px; object-fit: cover;
+    background: var(--surface-2);
+    display:block;
+    filter: saturate(0.9);
+    border-bottom: 1px solid var(--line);
+  }
+  .card-body{
+    padding: 13px 14px 15px;
+    display:flex; flex-direction:column; gap:10px; flex:1;
+  }
+  .card-head{ display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  .card-name{
+    font-family:"JetBrains Mono", monospace;
+    font-size: 0.72rem; color: var(--ink-soft); font-weight:400;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width: 170px;
+  }
+  .status{
+    font-family:"JetBrains Mono", monospace;
+    font-size: 0.66rem; font-weight:500;
+    padding: 3px 8px; border-radius: 4px;
+    display:flex; align-items:center; gap:5px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .status.processing{ background: var(--accent-soft); color: var(--accent); }
+  .status.done{ background: var(--ok-soft); color: var(--ok); }
+  .status.error{ background: var(--err-soft); color: var(--err); }
+
+  .spinner{
+    width:8px;height:8px;border-radius:50%;
+    border: 1.5px solid var(--accent);
+    border-top-color: transparent;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin{ to{ transform: rotate(360deg); } }
+
+  textarea.result-text{
+    width:100%; flex:1; min-height: 96px; resize: vertical;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 10px 11px;
+    font-family: "Inter", sans-serif;
+    font-size: 0.85rem; line-height:1.6;
+    color: var(--ink);
+    background: var(--surface-2);
+    outline: none;
+  }
+  textarea.result-text:focus{
+    border-color: var(--accent);
+  }
+  textarea.result-text::placeholder{ color: var(--ink-faint); }
+
+  .card-actions{ display:flex; gap:8px; }
+  .card-actions .btn{ flex:1; justify-content:center; }
+
+  .copied-toast{
+    position: fixed; bottom: 26px; left: 50%;
+    transform: translateX(-50%) translateY(20px);
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    color: var(--ink);
+    padding: 11px 20px;
+    border-radius: var(--radius-sm);
+    font-family:"JetBrains Mono", monospace;
+    font-weight:500; font-size: 0.78rem;
+    letter-spacing: 0.03em;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+    opacity:0; pointer-events:none;
+    transition: all .25s ease;
+    z-index: 100;
+    display:flex; align-items:center; gap:8px;
+  }
+  .copied-toast::before{
+    content:''; width:6px; height:6px; background: var(--ok); border-radius:50%;
+  }
+  .copied-toast.show{ opacity:1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 520px){
+    .card-name{ max-width: 110px; }
+    .topbar-actions .btn span.full{ display:none; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark"></span>
+      <span>SCANTEXT<small>IMAGE → TEXT OCR</small></span>
+    </div>
+    <div class="topbar-actions" id="topActions" style="display:none;">
+      <button class="btn btn-ghost btn-small" id="addMoreBtn">
+        ＋ <span class="full">追加</span>
+      </button>
+      <button class="btn btn-primary" id="copyAllBtn" disabled>
+        <span class="full">全部コピー</span>
+      </button>
+      <button class="btn btn-ghost btn-small" id="clearBtn">
+        <span class="full">クリア</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- HOME -->
+  <section class="home" id="homeScreen">
+    <div class="home-inner">
+      <div class="eyebrow">Image to text OCR</div>
+      <h1>画像の文字を<em>そのまま</em>テキスト化する</h1>
+      <p class="lead">スクリーンショットや写真を読み込むだけ。日本語・英語を認識し、そのままコピーできるテキストとして書き出します。複数枚をまとめて処理可能。</p>
+
+      <div class="dropzone" id="dropzone">
+        <div class="dz-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent)">
+            <path d="M12 16V4M12 4L7 9M12 4l5 5"/>
+            <path d="M20 16v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3"/>
+          </svg>
+        </div>
+        <div class="dz-title">画像をドラッグ＆ドロップ</div>
+        <div class="dz-sub">または <b>クリックして選択</b>（複数枚対応）</div>
+      </div>
+      <div class="formats">
+        <span class="badge">JPG</span>
+        <span class="badge">PNG</span>
+        <span class="badge">WEBP</span>
+        <span class="badge">JPN / ENG</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- RESULTS -->
+  <section class="results-wrap" id="resultsScreen" style="display:none;">
+    <div class="results-summary">
+      <h2>結果 <span class="count-pill" id="countPill">0</span></h2>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <input type="file" id="fileInput" accept="image/*" multiple>
+</div>
+
+<div class="copied-toast" id="toast">コピーしました</div>
+
+<script>
+(function(){
+  const dropzone = document.getElementById('dropzone');
+  const fileInput = document.getElementById('fileInput');
+  const homeScreen = document.getElementById('homeScreen');
+  const resultsScreen = document.getElementById('resultsScreen');
+  const topActions = document.getElementById('topActions');
+  const grid = document.getElementById('grid');
+  const countPill = document.getElementById('countPill');
+  const copyAllBtn = document.getElementById('copyAllBtn');
+  const addMoreBtn = document.getElementById('addMoreBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const toast = document.getElementById('toast');
+
+  let items = [];
+  let idCounter = 0;
+  let worker = null;
+  let processingQueue = Promise.resolve();
+
+  function showToast(msg){
+    toast.textContent = msg;
+    toast.classList.add('show');
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(()=> toast.classList.remove('show'), 1800);
+  }
+
+  function switchToResults(){
+    if(homeScreen.style.display !== 'none'){
+      homeScreen.style.display = 'none';
+      resultsScreen.style.display = 'block';
+      topActions.style.display = 'flex';
+    }
+  }
+  function switchToHome(){
+    homeScreen.style.display = 'flex';
+    resultsScreen.style.display = 'none';
+    topActions.style.display = 'none';
+  }
+
+  function updateCount(){
+    countPill.textContent = items.length;
+    copyAllBtn.disabled = !items.some(it => it.status === 'done' && it.text.trim());
+  }
+
+  async function getWorker(){
+    if(worker) return worker;
+    worker = await Tesseract.createWorker('jpn+eng');
+    return worker;
+  }
+
+  function renderCard(item){
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.id = 'card-' + item.id;
+    card.innerHTML = `
+      <img class="card-img" src="${item.url}" alt="${item.name}">
+      <div class="card-body">
+        <div class="card-head">
+          <span class="card-name" title="${item.name}">${item.name}</span>
+          <span class="status processing" id="status-${item.id}"><span class="spinner"></span>SCAN</span>
+        </div>
+        <textarea class="result-text" id="text-${item.id}" placeholder="認識結果がここに表示されます…"></textarea>
+        <div class="card-actions">
+          <button class="btn btn-ghost btn-small" data-copy="${item.id}">コピー</button>
+        </div>
+      </div>
+    `;
+    grid.appendChild(card);
+  }
+
+  function setStatus(id, state, label){
+    const el = document.getElementById('status-' + id);
+    if(!el) return;
+    el.className = 'status ' + state;
+    if(state === 'processing'){
+      el.innerHTML = '<span class="spinner"></span>' + (label || 'SCAN');
+    } else if(state === 'done'){
+      el.innerHTML = '✓ ' + (label || 'DONE');
+    } else {
+      el.innerHTML = '✕ ' + (label || 'ERROR');
+    }
+  }
+
+  function queueOCR(item){
+    processingQueue = processingQueue.then(async () => {
+      try{
+        const w = await getWorker();
+        setStatus(item.id, 'processing', 'SCAN');
+        const { data } = await w.recognize(item.url);
+        item.text = (data && data.text ? data.text.trim() : '');
+        item.status = 'done';
+        const textarea = document.getElementById('text-' + item.id);
+        if(textarea) textarea.value = item.text || '(文字が見つかりませんでした)';
+        setStatus(item.id, 'done', 'DONE');
+      }catch(err){
+        console.error(err);
+        item.status = 'error';
+        item.text = '';
+        setStatus(item.id, 'error', 'FAILED');
+        const textarea = document.getElementById('text-' + item.id);
+        if(textarea) textarea.value = '読み取りに失敗しました。';
+      }
+      updateCount();
+    });
+  }
+
+  function addFiles(fileList){
+    const files = Array.from(fileList).filter(f => f.type.startsWith('image/'));
+    if(files.length === 0) return;
+    switchToResults();
+    files.forEach(file => {
+      const id = ++idCounter;
+      const url = URL.createObjectURL(file);
+      const item = { id, name: file.name, url, text: '', status: 'processing' };
+      items.push(item);
+      renderCard(item);
+      queueOCR(item);
+    });
+    updateCount();
+  }
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  addMoreBtn.addEventListener('click', () => fileInput.click());
+
+  fileInput.addEventListener('change', (e) => {
+    addFiles(e.target.files);
+    fileInput.value = '';
+  });
+
+  ['dragenter','dragover'].forEach(evt => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      dropzone.classList.add('dragover');
+    });
+  });
+  ['dragleave','drop'].forEach(evt => {
+    dropzone.addEventListener(evt, (e) => {
+      e.preventDefault(); e.stopPropagation();
+      dropzone.classList.remove('dragover');
+    });
+  });
+  dropzone.addEventListener('drop', (e) => {
+    if(e.dataTransfer.files && e.dataTransfer.files.length){
+      addFiles(e.dataTransfer.files);
+    }
+  });
+
+  window.addEventListener('dragover', (e) => e.preventDefault());
+
+  grid.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-copy]');
+    if(!btn) return;
+    const id = btn.getAttribute('data-copy');
+    const textarea = document.getElementById('text-' + id);
+    if(textarea && textarea.value){
+      navigator.clipboard.writeText(textarea.value).then(() => showToast('コピーしました'));
+    }
+  });
+
+  grid.addEventListener('input', (e) => {
+    if(e.target.classList.contains('result-text')){
+      const id = parseInt(e.target.id.replace('text-',''), 10);
+      const item = items.find(it => it.id === id);
+      if(item) item.text = e.target.value;
+      updateCount();
+    }
+  });
+
+  copyAllBtn.addEventListener('click', () => {
+    const combined = items
+      .filter(it => it.text && it.text.trim())
+      .map(it => `[${it.name}]\n${it.text.trim()}`)
+      .join('\n\n---\n\n');
+    if(!combined){
+      showToast('コピーできるテキストがありません');
+      return;
+    }
+    navigator.clipboard.writeText(combined).then(() => showToast('全部コピーしました'));
+  });
+
+  clearBtn.addEventListener('click', () => {
+    items.forEach(it => URL.revokeObjectURL(it.url));
+    items = [];
+    grid.innerHTML = '';
+    updateCount();
+    switchToHome();
+  });
+
+})();
+</script>
+</body>
+</html>
