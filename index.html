@@ -107,6 +107,13 @@
   }
   .btn-ghost:hover{ border-color: rgba(255,255,255,0.22); }
 
+  .btn-danger{
+    background: transparent;
+    color: var(--err);
+    border: 1px solid rgba(255,93,108,0.35);
+  }
+  .btn-danger:hover{ background: var(--err-soft); border-color: var(--err); }
+
   .btn-small{ padding: 7px 13px; font-size: 0.78rem; }
 
   /* ---------- HOME ---------- */
@@ -321,7 +328,7 @@
 
   @media (max-width: 520px){
     .card-name{ max-width: 110px; }
-    .topbar-actions .btn span.full{ display:none; }
+    .topbar-actions .btn.btn-small span.full{ display:none; }
   }
 </style>
 </head>
@@ -334,14 +341,16 @@
       <span>SCANTEXT<small>IMAGE → TEXT OCR</small></span>
     </div>
     <div class="topbar-actions" id="topActions" style="display:none;">
-      <button class="btn btn-ghost btn-small" id="addMoreBtn">
+      <button class="btn btn-ghost btn-small" id="addMoreBtn" title="画像を追加で読み込む">
         ＋ <span class="full">追加</span>
       </button>
-      <button class="btn btn-primary" id="copyAllBtn" disabled>
-        <span class="full">全部コピー</span>
+      <button class="btn btn-primary" id="copyAllBtn" disabled title="すべての認識結果をまとめてコピー">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M4 16V4a2 2 0 0 1 2-2h10"/></svg>
+        全部コピー
       </button>
-      <button class="btn btn-ghost btn-small" id="clearBtn">
-        <span class="full">クリア</span>
+      <button class="btn btn-danger btn-small" id="clearBtn" title="読み込んだ画像と結果をすべて削除してリセット">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="14" height="14"><path d="M3 12a9 9 0 1 1 3 6.7"/><path d="M3 17v-5h5"/></svg>
+        リセット
       </button>
     </div>
   </header>
@@ -468,13 +477,91 @@
     }
   }
 
+  function median(arr){
+    if(!arr.length) return 0;
+    const s = arr.slice().sort((a,b) => a - b);
+    return s[Math.floor(s.length / 2)];
+  }
+
+  // CJK text is normally set with no real inter-character gap, so a
+  // moderate OCR bbox gap between two CJK characters is almost always
+  // font/kerning noise rather than an intentional space.
+  function isCJK(ch){
+    return /[　-〿぀-ヿㇰ-ㇿ㐀-䶿一-鿿豈-﫿＀-￯]/.test(ch);
+  }
+
+  // Tesseract's plain data.text joins every detected "word" with a single
+  // space, which produces bogus spaces between Japanese characters that
+  // never had a real gap. Rebuilding the text from each word/line's bbox
+  // lets us judge spacing (and indentation/blank lines) from actual pixel
+  // gaps instead, so the layout of the original image is preserved.
+  function buildLayoutText(data){
+    const blocks = data && data.blocks;
+    if(!blocks || !blocks.length) return '';
+
+    const widths = [];
+    const allLines = [];
+    blocks.forEach(block => (block.paragraphs || []).forEach(para => (para.lines || []).forEach(line => {
+      const words = (line.words || []).filter(w => w.bbox && w.text && w.text.trim());
+      if(!words.length || !line.bbox) return;
+      words.forEach(word => {
+        const w = word.bbox.x1 - word.bbox.x0;
+        const len = Math.max(1, (word.symbols && word.symbols.length) || word.text.trim().length);
+        if(w > 0) widths.push(w / len);
+      });
+      allLines.push({ bbox: line.bbox, words });
+    })));
+    if(!allLines.length) return '';
+
+    const avgCharW = median(widths) || 12;
+    const avgLineH = median(allLines.map(l => l.bbox.y1 - l.bbox.y0)) || 20;
+    const pageLeft = Math.min(...allLines.map(l => l.bbox.x0));
+    // Typical line-to-line gap (paragraph breaks show up as outliers above this).
+    const typicalGap = median(allLines.slice(1).map((l, i) => l.bbox.y0 - allLines[i].bbox.y1).filter(g => g <= avgLineH)) || 0;
+
+    const outLines = [];
+    let prevLine = null;
+    allLines.forEach(line => {
+      let lineStr = '';
+      let prevWord = null;
+      line.words.forEach(word => {
+        const text = word.text.trim();
+        if(prevWord){
+          const gap = word.bbox.x0 - prevWord.bbox.x1;
+          const ratio = gap / avgCharW;
+          const bothCJK = isCJK(prevWord.text.trim().slice(-1)) && isCJK(text.charAt(0));
+          if(ratio >= 1.4){
+            lineStr += ' '.repeat(Math.min(8, Math.max(1, Math.round(ratio))));
+          } else if(ratio >= 0.3 && !bothCJK){
+            lineStr += ' ';
+          }
+        }
+        lineStr += text;
+        prevWord = word;
+      });
+
+      const indentN = Math.max(0, Math.min(16, Math.round((line.bbox.x0 - pageLeft) / avgCharW)));
+      lineStr = ' '.repeat(indentN) + lineStr;
+
+      if(prevLine){
+        const vgap = line.bbox.y0 - prevLine.bbox.y1;
+        if(vgap > typicalGap + avgLineH * 0.6) outLines.push('');
+      }
+      outLines.push(lineStr);
+      prevLine = line;
+    });
+
+    return outLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
   function queueOCR(item){
     processingQueue = processingQueue.then(async () => {
       try{
         const w = await getWorker();
         setStatus(item.id, 'processing', 'SCAN');
         const { data } = await w.recognize(item.url);
-        item.text = (data && data.text ? data.text.trim() : '');
+        const layoutText = buildLayoutText(data);
+        item.text = layoutText || (data && data.text ? data.text.trim() : '');
         item.status = 'done';
         const textarea = document.getElementById('text-' + item.id);
         if(textarea) textarea.value = item.text || '(文字が見つかりませんでした)';
